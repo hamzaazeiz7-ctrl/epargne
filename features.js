@@ -197,7 +197,7 @@ function pSync() {
     `<div class="card" id="syncStatus">${syncStatusHtml()}</div>
   <div class="card"><h3>Dépôt de données</h3><p class="sub">Créez un dépôt <b>privé</b> (distinct du dépôt du site), puis un jeton « fine-grained » limité à ce seul dépôt avec <b>Contents : Read and write</b>.</p>
   <form data-form="sync"><div class="grid2">${F.t('owner', 'Compte GitHub', g.owner, 'required autocomplete="off"')}${F.t('repo', 'Nom du dépôt privé', g.repo, 'required autocomplete="off"')}${F.t('branch', 'Branche', g.branch || 'main', 'autocomplete="off"')}${F.t('path', 'Fichier de données', g.path, 'autocomplete="off"')}</div>${F.p('token', 'Jeton GitHub', 'autocomplete="off" ' + (CFG.gh ? 'placeholder="Laisser vide pour conserver le jeton"' : 'required'))}
-  <div class="acts"><button class="btn pri" type="submit">${ic('cloud')} Enregistrer et synchroniser</button>${CFG.gh ? `<button type="button" class="btn" data-act="syncNow">${ic('refresh')} Synchroniser maintenant</button><button type="button" class="btn" data-act="linkCode">${ic('key')} Code de liaison</button><button type="button" class="btn dng" data-act="syncOff">Désactiver</button>` : ''}</div></form></div>
+  <div class="acts"><button class="btn pri" type="submit">${ic('cloud')} Enregistrer et synchroniser</button>${CFG.gh ? `<button type="button" class="btn" data-act="syncNow">${ic('refresh')} Synchroniser maintenant</button><button type="button" class="btn" data-act="diag">${ic('refresh')} Comparer avec GitHub</button><button type="button" class="btn" data-act="linkCode">${ic('key')} Code de liaison</button><button type="button" class="btn dng" data-act="syncOff">Désactiver</button>` : ''}</div></form></div>
   <div class="card"><h3>Comment ça marche</h3><div class="msg info">${ic('info')}<span>Le mot de passe de l’espace chiffre le fichier sur GitHub et vos données sur cet appareil. Il n’est jamais enregistré : si vous l’oubliez, les données sont irrécupérables (gardez une sauvegarde JSON).</span></div><div class="msg info">${ic('info')}<span>Sur le téléphone : ouvrez le site, onglet « Rejoindre », collez le code de liaison. Supprimez ensuite ce code de vos messageries : il contient le jeton et le mot de passe.</span></div><div class="msg info">${ic('info')}<span>Fusion automatique : pour chaque mois, objectif ou règle, la version la plus récente l’emporte.</span></div></div>`;
 }
 async function saveSync(form) {
@@ -206,6 +206,41 @@ async function saveSync(form) {
   const gh = { owner: g('owner'), repo: g('repo'), branch: g('branch') || 'main', path: (g('path') || 'epargne.enc.json').replace(/^\/+/, ''), token: tok };
   if (!/^[\w.-]+$/.test(gh.owner) || !/^[\w.-]+$/.test(gh.repo) || !/^[\w.\-\/]+$/.test(gh.path) || gh.path.includes('..')) { toast('Nom de compte, dépôt ou fichier invalide.', true); return; }
   CFG.gh = gh; CFG.dirty = true; await saveCfg(); logAct('Synchronisation GitHub configurée (' + gh.owner + '/' + gh.repo + ')', 'synchro', 'sync'); SY.state = 'off'; toast('Synchronisation en cours…'); await syncNow(true); render();
+}
+
+/* ---------- diagnostic et réparation de la synchronisation ---------- */
+const cntDB = d => `${live(d.months).length} mois · ${live(d.objectives).length} objectifs · ${live(d.rules).length} règles`;
+const lastMod = d => { const u = Math.max(0, ...live(d.months).map(m => m.u || 0), ...live(d.objectives).map(m => m.u || 0)); return u ? fmtDT(u) : '—'; };
+async function syncDiag() {
+  if (!CFG.gh) { toast('Synchronisation non configurée.', true); return; }
+  try {
+    const r = await GH.get(CFG.gh);
+    if (!r || !r.text.trim()) { openModal('Comparaison avec GitHub', `<div class="msg info">${ic('info')}<span>Le fichier GitHub est vide ou absent (${esc(CFG.gh.owner + '/' + CFG.gh.repo + '/' + CFG.gh.path)}).</span></div><p>Cet appareil : ${cntDB(db)}.</p>`, { save: false, foot: '<button type="button" class="btn" data-act="closeModal">Fermer</button><button type="button" class="btn pri" data-act="pushLocal">Envoyer cet appareil vers GitHub</button>' }); return; }
+    const rd = await decryptDB(r.text, S.pass), same = rd.meta.id === db.meta.id;
+    openModal('Comparaison avec GitHub', `<p class="sub">Dépôt : ${esc(CFG.gh.owner + '/' + CFG.gh.repo + '/' + CFG.gh.path)} · branche ${esc(CFG.gh.branch)}</p>
+    <div class="hist"><div><span>Cet appareil</span><b>${cntDB(db)}</b></div><div><span>Dernière modification locale</span><b>${lastMod(db)}</b></div><div><span>GitHub</span><b>${cntDB(rd)}</b></div><div><span>Dernière modification GitHub</span><b>${lastMod(rd)}</b></div></div>
+    ${same ? '' : `<div class="msg critical">${ic('alert')}<span>Ce ne sont pas le même espace de travail : les deux appareils ne partagent pas la même base. Choisissez laquelle conserver.</span></div>`}
+    <div class="note">Normalement, après « Synchroniser maintenant », les deux colonnes sont identiques. Sinon, choisissez le côté à conserver : une copie de sécurité locale est faite avant.</div>`,
+      { save: false, foot: '<button type="button" class="btn" data-act="closeModal">Fermer</button><button type="button" class="btn" data-act="pullRemote">Garder GitHub (remplacer cet appareil)</button><button type="button" class="btn pri" data-act="pushLocal">Garder cet appareil (remplacer GitHub)</button>' });
+  } catch (e) { toast('Comparaison impossible : ' + e.message, true); }
+}
+async function pullRemote() {
+  if (!(await ask('Remplacer les données de cet appareil par celles de GitHub ? Une copie locale est faite avant.', 'Remplacer', true))) return;
+  try {
+    const r = await GH.get(CFG.gh); if (!r || !r.text.trim()) throw new Error('Fichier GitHub vide');
+    const rd = await decryptDB(r.text, S.pass); await backupBefore('avant récupération GitHub');
+    db = rd; logAct('Données remplacées par la version GitHub', 'synchro', 'sync', true); CFG.dirty = false; CFG.last = Date.now(); await persistNow(); await saveCfg();
+    while (MODALS.length) closeModal(); SY.state = 'ok'; render(); toast('Cet appareil est maintenant identique à GitHub.');
+  } catch (e) { toast('Échec : ' + e.message, true); }
+}
+async function pushLocal() {
+  if (!(await ask('Remplacer le fichier GitHub par les données de cet appareil ? L’autre appareil reprendra ces données à sa prochaine synchro.', 'Remplacer', true))) return;
+  try {
+    await backupBefore('avant envoi vers GitHub'); const r = await GH.get(CFG.gh);
+    db.settings.u = Date.now(); db.objectives.forEach(touch); db.months.forEach(touch); db.rules.forEach(touch);
+    await GH.put(CFG.gh, await encryptDB(db, S.pass), r && r.sha); logAct('Fichier GitHub remplacé par cet appareil', 'synchro', 'sync', true); CFG.dirty = false; CFG.last = Date.now(); await persistNow(); await saveCfg();
+    while (MODALS.length) closeModal(); SY.state = 'ok'; render(); toast('GitHub est maintenant identique à cet appareil.');
+  } catch (e) { toast('Échec : ' + e.message, true); }
 }
 function linkCodeModal() {
   const code = linkCode();
@@ -253,7 +288,7 @@ async function resetAll() {
   const ctl = await new Promise(res => { const c = openModal('Réinitialiser cet appareil', `<div class="note">${ic('alert')} Toutes les données de cet appareil seront effacées. Une sauvegarde JSON est téléchargée automatiquement avant.</div>${F.t('word', 'Tapez REINITIALISER pour confirmer', '', 'autocomplete="off"')}`, { saveLabel: 'Effacer', sticky: true, onSave: f => { if (f.elements.word.value.trim().toUpperCase() !== 'REINITIALISER') { toast('Mot de confirmation incorrect.', true); return false; } res(true); return true; } }); c.el.addEventListener('click', e => { if (e.target.closest('[data-act="closeModal"]')) res(false); }); });
   if (!ctl) return;
   downloadBlob(JSON.stringify(backupObject(), null, 2), 'application/json', `SGC_Epargne_Avant_reinitialisation_${localDay()}.json`);
-  Promise.all(Object.values(KEYS).map(k => STO.remove(k))).then(() => { lockNow(true); location.reload(); });
+  Promise.all([REM.clear(), ...Object.values(KEYS).map(k => STO.remove(k))]).then(() => { lockNow(true); location.reload(); });
 }
 
 /* ---------- paramètres et sécurité ---------- */
@@ -262,6 +297,7 @@ function pSettings() {
   return head('Paramètres et sécurité', 'Paramètres', 'Présentation, calculs et protection de vos données.') +
     `<form data-form="settings" class="card"><h3>Général</h3><div class="grid2">${F.t('userName', 'Prénom (salutation)', s.userName, 'maxlength="40"')}${F.t('currency', 'Devise', s.currency, 'maxlength="8"')}${F.s('decimals', 'Décimales', [[0, '0'], [2, '2'], [3, '3 (millimes)']], s.decimals)}${F.n('monthlyRef', 'Montant mensuel de référence', s.monthlyRef)}${F.s('basis', 'Base de calcul des soldes', [['mixed', 'Réalisé si saisi, sinon prévu'], ['planned', 'Prévu uniquement'], ['actual', 'Réalisé uniquement']], s.basis)}${F.s('logo', 'Logo SGC dans les exports', YN, s.logo ? 'yes' : 'no')}</div>
     <h3 style="margin-top:12px">Sécurité</h3><div class="grid2">${F.n('lockMin', 'Verrouillage automatique (minutes, 0 = jamais)', s.lockMin, 'step="1" max="120"')}</div><div class="acts"><button class="btn pri" type="submit">Enregistrer</button><button type="button" class="btn" data-act="chgPass">${ic('key')} Changer le mot de passe</button><button type="button" class="btn" data-act="lock">${ic('lock')} Verrouiller maintenant</button></div></form>
+  <div class="card"><h3>Mémoriser le mot de passe sur cet appareil</h3><p class="sub">${S.remember ? 'Activé : l’application se rouvre sans mot de passe pendant 30 jours, et le verrouillage automatique est suspendu. « Verrouiller » ou « Désactiver » redemande le mot de passe.' : 'Désactivé : le mot de passe est demandé à chaque ouverture ou actualisation.'}</p>${REM.ok() ? `<div class="acts"><button class="btn ${S.remember ? '' : 'pri'}" data-act="${S.remember ? 'remOff' : 'remOn'}">${S.remember ? 'Désactiver' : 'Activer sur cet appareil'}</button></div><div class="note">À n’activer que sur vos appareils personnels protégés par un code ou une empreinte. Quiconque ouvre votre session peut alors ouvrir l’application.</div>` : '<div class="note">Indisponible dans ce navigateur.</div>'}</div>
   <div class="card"><h3>Protection des données</h3>${['Les données sont chiffrées (AES-256-GCM) dans ce navigateur ; le mot de passe n’est jamais enregistré.', 'Aucun serveur, aucun suivi, aucune ressource externe : l’application fonctionne hors ligne.', 'Les chiffres masqués en « mode discret » (icône œil) le sont uniquement à l’écran.', 'Limite : quelqu’un qui connaît votre mot de passe ET accède à cet appareil ou à votre jeton GitHub peut lire les données.'].map(t => `<div class="msg info">${ic('shield')}<span>${t}</span></div>`).join('')}</div>
   <div class="card"><h3>À propos</h3><p class="sub">${APP_NAME} · version 4.0 · schéma de données ${SCHEMA}</p></div>`;
 }
@@ -286,7 +322,10 @@ function chgPassModal() {
 const ACT = {
   go: el => go(el.dataset.v), closeModal: () => { const t = MODALS[MODALS.length - 1]; if (t?._cancel) t._cancel(); else closeModal(); },
   theme: () => { PREF.theme = PREF.theme === 'dark' ? 'light' : 'dark'; savePref(); render(); },
-  discreet: () => { PREF.discreet = !PREF.discreet; savePref(); render(); }, lock: () => lockNow(),
+  remOn: async () => { S.remember = await REM.save(S.pass).catch(() => false); toast(S.remember ? 'Mot de passe mémorisé sur cet appareil (30 jours).' : 'Impossible de mémoriser ici.', !S.remember); logAct('Mot de passe mémorisé sur cet appareil', 'sécurité', 'sécurité'); commit(); render(); },
+  remOff: async () => { await REM.clear(); S.remember = false; armIdle(); toast('Mot de passe oublié par cet appareil.'); render(); },
+  diag: () => syncDiag(), pullRemote: () => pullRemote(), pushLocal: () => pushLocal(),
+  discreet: () => { PREF.discreet = !PREF.discreet; savePref(); render(); }, lock: async () => { await REM.clear(); lockNow(); },
   newMonth: el => openMonth(null, el.dataset.v), openMonth: el => openMonth(el.dataset.id), horizon: el => { UI.horizon = +el.dataset.v; renderView(); },
   chipMonths: el => { UI.chip.months = el.dataset.v; go('months'); renderView(); }, chipObj: el => { UI.chip.obj = el.dataset.v; renderView(); },
   newObj: () => openObj(), openObj: el => openObj(el.dataset.id), moveObj: el => moveObj(el.dataset.id, +el.dataset.v), newRule: () => openRule(), openRule: el => openRule(el.dataset.id),

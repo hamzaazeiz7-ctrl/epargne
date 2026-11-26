@@ -38,6 +38,23 @@ const STO = {
   async set(k, v) { this.m[k] = v; if (this.idb) await this._tx('readwrite', s => s.put(v, k)); else localStorage.setItem(k, v); },
   async remove(k) { delete this.m[k]; try { localStorage.removeItem(k); } catch { } if (this.idb) await this._tx('readwrite', s => s.delete(k)); }
 };
+/* ---------- mémorisation du mot de passe sur cet appareil (facultatif) ----------
+   Le mot de passe est chiffré avec une clé non exportable gardée par le navigateur (IndexedDB), valable 30 jours. */
+const REM = {
+  K: 'sgc.epargne.rem', DAYS: 30,
+  ok() { return !!STO.idb; },
+  async save(pass) {
+    if (!this.ok()) return false;
+    const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']), iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, te.encode(pass));
+    await STO._tx('readwrite', s => s.put({ key, iv, ct, exp: Date.now() + this.DAYS * 864e5 }, this.K)); return true;
+  },
+  async load() {
+    if (!this.ok()) return null;
+    try { const o = await STO._tx('readonly', s => s.get(this.K)); if (!o) return null; if (o.exp < Date.now()) { await this.clear(); return null; } return td.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: o.iv }, o.key, o.ct)); } catch { return null; }
+  },
+  async clear() { try { if (STO.idb) await STO._tx('readwrite', s => s.delete(this.K)); } catch { } }
+};
 const LS = {
   _s: k => k === KEYS.bak || k === KEYS.cfg,
   get(k, d = null) { try { const v = this._s(k) ? STO.get(k) : localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },

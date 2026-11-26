@@ -17,6 +17,11 @@ Application d'épargne personnelle (usage privé) : affectation mensuelle, objec
 3. App → Plus → Synchronisation : saisissez compte, dépôt, jeton → Enregistrer.
 4. **Code de liaison** : à coller sur le téléphone (onglet *Rejoindre*), puis à supprimer de vos messageries (il contient jeton + mot de passe).
 
+## Mot de passe et synchronisation
+
+- **Plus de mot de passe à chaque actualisation** : cochez « Mémoriser sur cet appareil (30 jours) » sur l'écran de déverrouillage (ou Plus → Paramètres). Le mot de passe est alors gardé chiffré par une clé non exportable du navigateur. Le bouton « Verrouiller » le fait oublier. À réserver à vos appareils personnels protégés par un code.
+- **PC et téléphone différents** : Plus → Synchronisation → « Comparer avec GitHub » montre les mois/objectifs de chaque côté et permet de garder l'un ou l'autre. Une copie de sécurité locale est faite avant.
+
 ## Sécurité
 
 - Données stockées dans IndexedDB (quota large, propre à l'app) et chiffrées sur l'appareil (AES-GCM, clé PBKDF2 200 000 itérations) et chiffrées avant envoi sur GitHub.
