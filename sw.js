@@ -1,5 +1,5 @@
 /* SGC Épargne Pilotée — service worker : réseau d'abord, cache en secours (fonctionne hors ligne) */
-const CACHE = 'sgc-epargne-v2';
+const CACHE = 'sgc-epargne-v3';
 const SHELL = [
   "./",
   "index.html",

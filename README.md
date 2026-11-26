@@ -19,7 +19,7 @@ Application d'épargne personnelle (usage privé) : affectation mensuelle, objec
 
 ## Sécurité
 
-- Données chiffrées sur l'appareil (AES-GCM, clé PBKDF2 200 000 itérations) et chiffrées avant envoi sur GitHub.
+- Données stockées dans IndexedDB (quota large, propre à l'app) et chiffrées sur l'appareil (AES-GCM, clé PBKDF2 200 000 itérations) et chiffrées avant envoi sur GitHub.
 - Verrouillage automatique (5 min, ou onglet masqué), délai après mots de passe erronés, mode discret.
 - Aucune donnée ni jeton dans le code ; politique CSP stricte ; aucune dépendance externe.
 - Limites : mot de passe oublié = données irrécupérables (gardez une sauvegarde JSON) ; un appareil déjà compromis n'est pas protégé.

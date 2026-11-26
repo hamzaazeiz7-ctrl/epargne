@@ -7,7 +7,7 @@ function authShell(inner, sub) {
 }
 function renderAuth() {
   document.documentElement.dataset.theme = PREF.theme;
-  const app = $('#app'), hasVault = !!localStorage.getItem(KEYS.vault);
+  const app = $('#app'), hasVault = !!STO.get(KEYS.vault);
   if (!window.crypto || !crypto.subtle) { app.innerHTML = authShell(`<div class="msg critical">${ic('alert')}<span>Ce navigateur n’autorise pas le chiffrement ici. Ouvrez l’application depuis son adresse https (ou localhost).</span></div>`, 'Chiffrement indisponible'); return; }
   if (hasVault && UI.authTab !== 'join') {
     app.innerHTML = authShell(`<form data-auth="unlock">${F.p('pass', 'Mot de passe de l’espace', 'autocomplete="current-password" required')}<button class="btn pri" type="submit">${ic('lock')} Déverrouiller</button></form><button class="link" data-act="forgot">Mot de passe oublié ?</button>`, 'Espace verrouillé');
@@ -35,7 +35,7 @@ async function unlock(form) {
   const btn = $('button[type=submit]', form); btn.disabled = true;
   await new Promise(r => setTimeout(r, 900 + Math.min(failCount, 6) * 800));
   try {
-    const d = await decryptDB(localStorage.getItem(KEYS.vault), pass); db = d; S.pass = pass; failCount = 0;
+    const d = await decryptDB(STO.get(KEYS.vault), pass); db = d; S.pass = pass; failCount = 0;
     await loadCfg(pass, db.meta.salt); await afterUnlock(false);
   } catch (e) { failCount++; btn.disabled = false; toast(e.message, true); form.elements.pass.select(); }
 }
@@ -82,10 +82,11 @@ document.addEventListener('submit', e => {
 Object.assign(ACT, {
   authTab: el => { UI.authTab = el.dataset.v; renderAuth(); },
   forgot: () => openModal('Mot de passe oublié', `<div class="note">${ic('alert')} Le mot de passe n’est stocké nulle part : il n’existe aucun moyen de le réinitialiser, c’est ce qui protège vos données.</div><p>Vous pouvez : (1) réessayer, (2) restaurer une sauvegarde JSON lisible dans un nouvel espace (« Reprendre une ancienne sauvegarde »), (3) relier cet appareil à l’espace GitHub depuis un autre appareil déjà déverrouillé.</p>`, { save: false, foot: `<button type="button" class="btn" data-act="closeModal">Fermer</button><button type="button" class="btn dng" data-act="wipeLocal">Effacer cet appareil</button>` }),
-  wipeLocal: async () => { if (!(await ask('Effacer toutes les données chiffrées de cet appareil ? Sans sauvegarde, elles seront perdues.', 'Effacer', true))) return; Object.values(KEYS).forEach(k => localStorage.removeItem(k)); UI.authTab = 'new'; while (MODALS.length) closeModal(); renderAuth(); }
+  wipeLocal: async () => { if (!(await ask('Effacer toutes les données chiffrées de cet appareil ? Sans sauvegarde, elles seront perdues.', 'Effacer', true))) return; for (const k of Object.values(KEYS)) await STO.remove(k); UI.authTab = 'new'; while (MODALS.length) closeModal(); renderAuth(); }
 });
 /* ---------- démarrage ---------- */
-(function boot() {
+(async function boot() {
+  await STO.init();
   if (!localStorage.getItem(KEYS.pref) && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) { PREF.theme = 'dark'; savePref(); }
   document.documentElement.dataset.theme = PREF.theme;
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });

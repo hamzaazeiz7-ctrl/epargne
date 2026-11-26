@@ -215,12 +215,12 @@ function linkCodeModal() {
 
 /* ---------- données et sauvegardes ---------- */
 function pData() {
-  const B = backupList(), kb = Math.round((localStorage.getItem(KEYS.vault) || '').length / 1024), days = db.settings.lastBackup ? Math.floor((Date.now() - db.settings.lastBackup) / 864e5) : null;
+  const B = backupList(), kb = Math.round((STO.get(KEYS.vault) || '').length / 1024), days = db.settings.lastBackup ? Math.floor((Date.now() - db.settings.lastBackup) / 864e5) : null;
   return head('Sauvegarde et données', 'Données', 'Sauvegardez, importez et exportez vos données.') +
     `<div class="card"><h3>Sauvegarde complète</h3><p class="sub">${days === null ? 'Aucune sauvegarde téléchargée.' : 'Dernière sauvegarde téléchargée il y a ' + days + ' jour' + (days > 1 ? 's' : '') + '.'} Espace utilisé : ${kb} Ko.</p><div class="acts"><button class="btn pri" data-act="dlEnc">${ic('lock')} Sauvegarde chiffrée</button><button class="btn" data-act="dlJson">${ic('download')} Sauvegarde JSON lisible</button><button class="btn" data-act="impBackup">${ic('upload')} Importer une sauvegarde</button></div><div class="note">Le JSON lisible n’est pas chiffré : conservez-le dans un endroit sûr. La sauvegarde chiffrée se rouvre avec le mot de passe de l’espace.</div><input type="file" id="fBackup" accept=".json,application/json" hidden></div>
   <div class="card"><h3>Importer un historique Excel / CSV</h3><p class="sub">Une ligne par mois et par objectif (Mois, Disponible, Objectif, Prévu, Réalisé…). Un aperçu est présenté avant tout import.</p><div class="acts"><button class="btn" data-act="impSheet">${ic('upload')} Importer Excel / CSV</button><button class="btn" data-act="tplSheet">${ic('file')} Modèle Excel</button></div><input type="file" id="fSheet" accept=".xlsx,.csv,.txt" hidden></div>
   <div class="card"><h3>Exports</h3><p class="sub">Rapport complet : synthèse mensuelle, objectifs, détail, alertes.</p>${xbar('report')}</div>
-  <div class="card"><h3>Copies locales automatiques</h3><p class="sub">Une copie chiffrée par jour (7 jours) et une avant chaque opération sensible. Elles restent dans ce navigateur.</p>${B.map((b, i) => `<div class="logline" style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span><b>${fmtDate(b.d)}</b> · ${esc(b.why)}<small>${fmtDT(b.t)}</small></span><button class="btn sm" data-act="restoreBak" data-v="${i}">Restaurer</button></div>`).join('') || '<div class="empty">Aucune copie pour le moment.</div>'}</div>
+  <div class="card"><h3>Copies locales automatiques</h3><p class="sub">Une copie chiffrée par jour (3 jours) et une avant chaque opération sensible (2 dernières). Elles restent dans ce navigateur.</p>${B.map((b, i) => `<div class="logline" style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span><b>${fmtDate(b.d)}</b> · ${esc(b.why)}<small>${fmtDT(b.t)}</small></span><button class="btn sm" data-act="restoreBak" data-v="${i}">Restaurer</button></div>`).join('') || '<div class="empty">Aucune copie pour le moment.</div>'}</div>
   <div class="card"><h3>Réinitialisation</h3><p class="sub">Efface toutes les données de cet appareil (une sauvegarde est téléchargée avant).</p><button class="btn dng" data-act="reset">Réinitialiser cet appareil</button></div>`;
 }
 async function importBackupFile(file) {
@@ -253,7 +253,7 @@ async function resetAll() {
   const ctl = await new Promise(res => { const c = openModal('Réinitialiser cet appareil', `<div class="note">${ic('alert')} Toutes les données de cet appareil seront effacées. Une sauvegarde JSON est téléchargée automatiquement avant.</div>${F.t('word', 'Tapez REINITIALISER pour confirmer', '', 'autocomplete="off"')}`, { saveLabel: 'Effacer', sticky: true, onSave: f => { if (f.elements.word.value.trim().toUpperCase() !== 'REINITIALISER') { toast('Mot de confirmation incorrect.', true); return false; } res(true); return true; } }); c.el.addEventListener('click', e => { if (e.target.closest('[data-act="closeModal"]')) res(false); }); });
   if (!ctl) return;
   downloadBlob(JSON.stringify(backupObject(), null, 2), 'application/json', `SGC_Epargne_Avant_reinitialisation_${localDay()}.json`);
-  Object.values(KEYS).forEach(k => localStorage.removeItem(k)); lockNow(true); location.reload();
+  Promise.all(Object.values(KEYS).map(k => STO.remove(k))).then(() => { lockNow(true); location.reload(); });
 }
 
 /* ---------- paramètres et sécurité ---------- */

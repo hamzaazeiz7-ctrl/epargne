@@ -17,9 +17,31 @@ const isMonth = s => typeof s === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
 const isDate = s => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
 const b64 = u => { let s = ''; const a = new Uint8Array(u); for (let i = 0; i < a.length; i += 0x8000) s += String.fromCharCode.apply(null, a.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+/* ---------- stockage local : IndexedDB (quota large, propre à cette app) avec repli localStorage ---------- */
+const STO = {
+  m: {}, idb: null, ready: false,
+  _open() { return new Promise((res, rej) => { const r = indexedDB.open('sgc-epargne-v4', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); },
+  _tx(mode, fn) { return new Promise((res, rej) => { const t = this.idb.transaction('kv', mode), s = t.objectStore('kv'); const rq = fn(s); t.oncomplete = () => res(rq && rq.result); t.onerror = t.onabort = () => rej(t.error || new Error('IndexedDB')); }); },
+  async init() {
+    if (this.ready) return; const K = [KEYS.vault, KEYS.bak, KEYS.cfg];
+    try {
+      this.idb = await this._open();
+      for (const k of K) { const v = await this._tx('readonly', s => s.get(k)); if (v != null) this.m[k] = v; }
+      for (const k of K) { // migration depuis l'ancien stockage (localStorage) puis libération de la place
+        if (this.m[k] == null) { const old = localStorage.getItem(k); if (old != null) { this.m[k] = old; await this._tx('readwrite', s => s.put(old, k)); } }
+        if (this.m[k] != null) { try { localStorage.removeItem(k); } catch { } }
+      }
+    } catch (e) { this.idb = null; for (const k of K) { const v = localStorage.getItem(k); if (v != null) this.m[k] = v; } }
+    this.ready = true;
+  },
+  get(k) { return k in this.m ? this.m[k] : null; },
+  async set(k, v) { this.m[k] = v; if (this.idb) await this._tx('readwrite', s => s.put(v, k)); else localStorage.setItem(k, v); },
+  async remove(k) { delete this.m[k]; try { localStorage.removeItem(k); } catch { } if (this.idb) await this._tx('readwrite', s => s.delete(k)); }
+};
 const LS = {
-  get(k, d = null) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } }
+  _s: k => k === KEYS.bak || k === KEYS.cfg,
+  get(k, d = null) { try { const v = this._s(k) ? STO.get(k) : localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { const j = JSON.stringify(v); if (this._s(k)) { STO.set(k, j).catch(() => { }); } else localStorage.setItem(k, j); return true; } catch { return false; } }
 };
 
 /* ---------- état global ---------- */
@@ -296,18 +318,22 @@ function commit() { if (!db) return; CFG.dirty = true; clearTimeout(saveT); save
 function persistNow() {
   saving = saving.then(async () => {
     if (!db || !S.pass) return;
-    try { const t = await encryptDB(db, S.pass); localStorage.setItem(KEYS.vault, t); await saveCfg(); }
-    catch (e) { toast('Enregistrement local impossible : ' + (e.name === 'QuotaExceededError' ? 'espace du navigateur plein' : e.message), true); }
+    try {
+      const t = await encryptDB(db, S.pass);
+      await STO.set(KEYS.vault, t);
+      await saveCfg();
+    }
+    catch (e) { toast('Enregistrement local impossible : ' + (e.name === 'QuotaExceededError' ? 'espace du navigateur plein (libérez de la place : effacez les données de sites inutiles)' : e.message), true); }
   });
   return saving;
 }
 function backupList() { return LS.get(KEYS.bak, []); }
 function addBackup(why) {
-  const blob = localStorage.getItem(KEYS.vault); if (!blob) return;
+  const blob = STO.get(KEYS.vault); if (!blob) return;
   let L = backupList(); const d = localDay();
   if (why === 'quotidienne' && L.some(b => b.d === d && b.why === 'quotidienne')) return;
   L.unshift({ d, t: Date.now(), why, blob });
-  const daily = L.filter(b => b.why === 'quotidienne').slice(0, 7), other = L.filter(b => b.why !== 'quotidienne').slice(0, 5);
+  const daily = L.filter(b => b.why === 'quotidienne').slice(0, 3), other = L.filter(b => b.why !== 'quotidienne').slice(0, 2);
   L = [...daily, ...other].sort((a, b) => b.t - a.t);
   while (L.length && !LS.set(KEYS.bak, L)) L.pop();
 }
@@ -364,7 +390,7 @@ async function syncNow(manual = false) {
         const rdb = await decryptDB(remote.text, S.pass);
         if (rdb.meta.id !== db.meta.id) throw new Error('Ce dépôt contient un autre espace de travail');
         const m = mergeDB(db, rdb); db = m.db; push = m.localNewer; remoteNewer = remoteNewer || m.remoteNewer;
-        if (m.remoteNewer) localStorage.setItem(KEYS.vault, await encryptDB(db, S.pass));
+        if (m.remoteNewer) await STO.set(KEYS.vault, await encryptDB(db, S.pass));
       }
       if (push) { try { await GH.put(CFG.gh, await encryptDB(db, S.pass), remote && remote.sha); } catch (e) { if (e.conflict && i < 2) continue; throw e; } }
       CFG.dirty = false; CFG.last = Date.now(); break;
